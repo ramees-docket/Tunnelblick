@@ -123,9 +123,15 @@ final class StatusPanelModel: NSObject, ObservableObject {
         isExpanded ? Self.collapsedHeight + Self.detailHeight(hasWarning: hasWarning) : Self.collapsedHeight
     }
 
-    /// Height reserved for the panel's position slot: the largest expanded size, so stacked panels never overlap.
+    /// Height of the panel's position slot: a collapsed panel. Panels below an expanded one are moved down by
+    /// StatusWindowController.restackStatusPanels(animated:), so stacked panels never overlap and never leave gaps.
     @objc var slotHeight: CGFloat {
-        Self.collapsedHeight + Self.detailHeight(hasWarning: true)
+        Self.collapsedHeight
+    }
+
+    /// Height of a collapsed panel, for the Objective-C stacking code (an empty position takes this height).
+    @objc static var collapsedPanelHeight: CGFloat {
+        collapsedHeight
     }
 
     /// Creates the borderless, non-activating floating panel that StatusWindowController uses as its window.
@@ -312,6 +318,7 @@ final class StatusPanelModel: NSObject, ObservableObject {
             update?()
             panel.setFrame(frame, display: true)
             panel.invalidateShadow()
+            StatusWindowController.restackStatusPanels(animated: false)  // Move the panels below this one
             return
         }
 
@@ -327,6 +334,8 @@ final class StatusPanelModel: NSObject, ObservableObject {
         }, completionHandler: { [weak self] in
             Task { @MainActor in self?.panel?.invalidateShadow() }
         })
+        // Move the panels below this one down (expanding) or up (collapsing), in step with this one
+        StatusWindowController.restackStatusPanels(animated: true)
     }
 
     /// A stretchable rounded-rectangle mask, so the vibrancy and the window shadow have rounded corners.

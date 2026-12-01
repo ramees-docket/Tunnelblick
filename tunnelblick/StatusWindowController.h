@@ -100,6 +100,9 @@
 -(void)       fadeIn;
 -(void)       fadeOut;
 
+// New interface only: stacks the status panels right below each other at their current heights (collapsed or expanded)
++(void)       restackStatusPanelsAnimated: (BOOL) animated NS_SWIFT_NAME(restackStatusPanels(animated:));
+
 -(void)       restore;
 
 -(void)       setStatus:              (NSString *) theStatus

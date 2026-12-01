@@ -21,6 +21,7 @@
 #import "StatusWindowController.h"
 
 #import <pthread.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import "defines.h"
 #import "helper.h"
@@ -47,6 +48,12 @@ static uint8_t statusScreenPositionsInUse[NUMBER_OF_STATUS_SCREEN_POSITIONS];
 
 static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZER;
 
+// New interface only: the controller holding each position (not retained; cleared by -releaseStatusScreenPosition),
+// and how many positions are stacked in each column. Used by +restackStatusPanelsAnimated: so stacked panels sit
+// right below each other at their real heights.
+static StatusWindowController * statusWindowControllerInPosition[NUMBER_OF_STATUS_SCREEN_POSITIONS];
+static NSUInteger statusPanelsPerColumn = 1;
+
 @interface StatusWindowController()   // Private methods
 
 -(CGFloat) adjustWidthsToLargerOf: (NSTextField *) tf1 and: (NSTextField *) tf2;
@@ -64,6 +71,10 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
 -(BOOL) usesNewInterface;
 
 -(StatusPanelModel *) panelModel;
+
+-(void) releaseStatusScreenPosition;
+
+-(void) releaseStatusScreenPositionAndRestack: (BOOL) restack;
 
 @end
 
@@ -237,13 +248,8 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
         // Load the window first: -loadWindow calls this method itself, and a slot it takes must be freed below, not lost
         (void) [self window];
         // Free the slot this window holds (if any) before choosing one, so a window that is restored while it is
-        // still showing does not hold two slots
-        if (  statusScreenPosition != NSNotFound  ) {
-            pthread_mutex_lock( &statusScreenPositionsInUseMutex );
-            statusScreenPositionsInUse[statusScreenPosition] = 0;
-            statusScreenPosition = NSNotFound;
-            pthread_mutex_unlock( &statusScreenPositionsInUseMutex );
-        }
+        // still showing does not hold two slots. (No restack here: the end of this method restacks.)
+        [self releaseStatusScreenPositionAndRestack: NO];
     } else if (  originalWidth == 0.0  ) {
         originalWidth = [NSWindow minFrameWidthWithTitle: [[self window] title] styleMask: NSHUDWindowMask];
     }
@@ -298,6 +304,9 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
     } else if (  screensWeCanStackVertically > NUMBER_OF_STATUS_SCREEN_POSITIONS  ) {
         NSLog(@"Limiting screensWeCanStackVertically to %ld (was %ld)", (long) NUMBER_OF_STATUS_SCREEN_POSITIONS, (long) screensWeCanStackVertically);
         screensWeCanStackVertically = NUMBER_OF_STATUS_SCREEN_POSITIONS;
+    }
+    if (  [self usesNewInterface]  ) {
+        statusPanelsPerColumn = screensWeCanStackVertically;
     }
     
     double horizontalScreenSize = screen.size.width - 10.0;  // Size we can use on the screen
@@ -357,6 +366,7 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
     
     if (  positionNumber < NUMBER_OF_STATUS_SCREEN_POSITIONS  ) {
         statusScreenPositionsInUse[positionNumber] = 1;
+        statusWindowControllerInPosition[positionNumber] = self;
         statusScreenPosition = positionNumber;
     } else {
         if (  startPositionNumber != 0  ) {
@@ -368,6 +378,7 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
             
             if (  positionNumber < startPositionNumber  ) {
                 statusScreenPositionsInUse[positionNumber] = 1;
+                statusWindowControllerInPosition[positionNumber] = self;
                 statusScreenPosition = positionNumber;
             }
         }
@@ -406,6 +417,120 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
     
     [panel setFrame: onScreenRect display: YES];
     currentWidth = onScreenRect.size.width;
+    
+    if (  [self usesNewInterface]  ) {
+        // Panels above this one may be expanded: put this one (and any below it) right below them
+        [StatusWindowController restackStatusPanelsAnimated: NO];
+    }
+}
+
+// Frees the position held by this window (if any) so another window can use it, then (new interface)
+// moves the remaining panels so they stay right below each other.
+-(void) releaseStatusScreenPosition {
+    
+    [self releaseStatusScreenPositionAndRestack: YES];
+}
+
+-(void) releaseStatusScreenPositionAndRestack: (BOOL) restack {
+    
+    if (  statusScreenPosition == NSNotFound  ) {
+        return;
+    }
+    
+    pthread_mutex_lock( &statusScreenPositionsInUseMutex );
+    statusScreenPositionsInUse[statusScreenPosition] = 0;
+    if (  statusWindowControllerInPosition[statusScreenPosition] == self  ) {
+        statusWindowControllerInPosition[statusScreenPosition] = nil;
+    }
+    statusScreenPosition = NSNotFound;
+    pthread_mutex_unlock( &statusScreenPositionsInUseMutex );
+    
+    if (   restack
+        && [self usesNewInterface]  ) {
+        [StatusWindowController restackStatusPanelsAnimated: YES];
+    }
+}
+
+// New interface only: stacks the panels in each column right below each other, using each panel's current height
+// (collapsed or expanded). An empty position takes the height of a collapsed panel. Only the vertical position of
+// each panel changes; its horizontal position and width stay as -setSizeAndPosition set them.
++(void) restackStatusPanelsAnimated: (BOOL) animated {
+    
+    if (  ! [TBSwiftUIBridge useNewInterface]  ) {
+        return;
+    }
+    
+    NSArray * screens = [NSScreen screens];
+    NSUInteger screenIndex = [gMC statusScreenIndex];
+    if (  screenIndex >= [screens count]  ) {
+        return;
+    }
+    NSRect screen = [[screens objectAtIndex: screenIndex] visibleFrame];
+    CGFloat columnTop = screen.origin.y + screen.size.height - 10.0;
+    CGFloat collapsedHeight = [StatusPanelModel collapsedPanelHeight];
+    
+    NSMutableArray * windows = [NSMutableArray arrayWithCapacity: 10];
+    NSMutableArray * frames  = [NSMutableArray arrayWithCapacity: 10];
+    
+    pthread_mutex_lock( &statusScreenPositionsInUseMutex );
+    
+    NSUInteger perColumn = (  statusPanelsPerColumn > 0  ) ? statusPanelsPerColumn : 1;
+    NSUInteger lastInUse = NSNotFound;
+    NSUInteger i;
+    for (  i=0; i<NUMBER_OF_STATUS_SCREEN_POSITIONS; i++  ) {
+        if (  statusWindowControllerInPosition[i]  ) {
+            lastInUse = i;
+        }
+    }
+    
+    CGFloat offset = 0.0;
+    for (  i=0; (lastInUse != NSNotFound) && (i<=lastInUse); i++  ) {
+        if (  (i % perColumn) == 0  ) {
+            offset = 0.0;   // Top of a new column
+        }
+        CGFloat height = collapsedHeight;
+        StatusWindowController * controller = statusWindowControllerInPosition[i];
+        if (   controller
+            && statusScreenPositionsInUse[i]
+            && [controller usesNewInterface]
+            && [controller isWindowLoaded]  ) {
+            height = [[controller panelModel] currentHeight];
+            NSWindow * window = [controller window];
+            NSRect frame = [window frame];
+            frame.size.height = height;
+            frame.origin.y = columnTop - offset - height;
+            if (   (fabs(frame.origin.y    - [window frame].origin.y)    > 0.5)
+                || (fabs(frame.size.height - [window frame].size.height) > 0.5)  ) {
+                [windows addObject: window];
+                [frames  addObject: [NSValue valueWithRect: frame]];
+            }
+        }
+        offset += height + 5.0;
+    }
+    
+    pthread_mutex_unlock( &statusScreenPositionsInUseMutex );
+    
+    if (  [windows count] == 0  ) {
+        return;
+    }
+    
+    BOOL animate = (   animated
+                    && ( ! [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] )  );
+    if (  animate  ) {
+        [NSAnimationContext runAnimationGroup: ^(NSAnimationContext * context) {
+            [context setDuration: 0.22];
+            [context setTimingFunction: [CAMediaTimingFunction functionWithName: kCAMediaTimingFunctionEaseInEaseOut]];
+            NSUInteger j;
+            for (  j=0; j<[windows count]; j++  ) {
+                [[[windows objectAtIndex: j] animator] setFrame: [[frames objectAtIndex: j] rectValue] display: YES];
+            }
+        } completionHandler: nil];
+    } else {
+        NSUInteger j;
+        for (  j=0; j<[windows count]; j++  ) {
+            [[windows objectAtIndex: j] setFrame: [[frames objectAtIndex: j] rectValue] display: YES];
+        }
+    }
 }
 
 -(void) awakeFromNib
@@ -626,12 +751,7 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
 
 		isOpen = NO;
         
-        if (  statusScreenPosition != NSNotFound  ) {
-            pthread_mutex_lock( &statusScreenPositionsInUseMutex );
-            statusScreenPositionsInUse[statusScreenPosition] = 0;
-            statusScreenPosition = NSNotFound;
-            pthread_mutex_unlock( &statusScreenPositionsInUseMutex );
-        }
+        [self releaseStatusScreenPosition];
         
         NSTimer * timer = [NSTimer scheduledTimerWithTimeInterval: (NSTimeInterval) 0.2   // Wait for the window to become transparent
                                                            target: self
@@ -705,17 +825,14 @@ static pthread_mutex_t statusScreenPositionsInUseMutex = PTHREAD_MUTEX_INITIALIZ
     [[self window] close];
     isOpen = NO;
     
-    if (  statusScreenPosition != NSNotFound  ) {
-        pthread_mutex_lock( &statusScreenPositionsInUseMutex );
-        statusScreenPositionsInUse[statusScreenPosition] = 0;
-        statusScreenPosition = NSNotFound;
-        pthread_mutex_unlock( &statusScreenPositionsInUseMutex );
-    }
+    [self releaseStatusScreenPosition];
 }
 
 - (void) dealloc {
 	
     [self stopMouseTracking];
+    
+    [self releaseStatusScreenPosition];   // So no stale pointer stays in statusWindowControllerInPosition
     
     [gMC mouseExitedStatusWindow: self event: nil];
     
