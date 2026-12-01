@@ -964,6 +964,24 @@ doneReturnErr:
         return;
     }
 
+    if (  isAppUpdate  ) {
+        // This is a custom build (the SwiftUI fork). Installing the official update would replace it with the official
+        // app and remove the fork's changes, so tell the user how to update the fork instead (update-core.sh rebases
+        // the fork onto the new release and builds it).
+        [self appendUpdaterLog: [NSString stringWithFormat:
+                                 @"internalOfferUpdateAndInstallIfUserAgrees: custom build: not offering to install official %@",
+                                 self.updateInfo[@"versionString"]]];
+        TBShowAlertWindow(NSLocalizedString(@"A new version of Tunnelblick is available", @"Window title"),
+                          [NSString stringWithFormat:
+                           NSLocalizedString(@"Tunnelblick %@ is now available – you have %@.\n\n"
+                                             @"This copy of Tunnelblick is a custom build. Installing the official update would replace it"
+                                             @" and remove its changes, so Tunnelblick will not install it.\n\n"
+                                             @"To update, run ./update-core.sh --install in the folder you build Tunnelblick from.",
+                                             @"Window text. The first %@ is the new version, the second the version in use (e.g. '10.0.3 (build 6610)')"),
+                           self.updateInfo[@"versionString"], self.currentTunnelblickVersionString]);
+        return;
+    }
+
     NSString * headline = NSLocalizedString(@"A new version of Tunnelblick is available", @"Window title");
 
     NSString * introMessage = (  isAppUpdate
@@ -1189,6 +1207,12 @@ doneReturnErr:
     }
 
     [self appendUpdaterLog: @"startDownloadingUpdate"];
+
+    if (  isAppUpdate  ) {
+        // Custom build (the SwiftUI fork): never download the official app (see internalOfferUpdateAndInstallIfUserAgrees)
+        [self appendUpdaterLog: @"startDownloadingUpdate: custom build: will not download the official app"];
+        return;
+    }
 
     // If we have already downloaded this version we don't need to download it again
     if (  [self setupAlreadyDownloadedUpdateInfo]  ) {

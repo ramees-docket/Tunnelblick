@@ -2867,3 +2867,6 @@
 
 /* Log line */
 "Disconnecting because the screen was locked" = "Disconnecting because the screen was locked";
+
+/* Window text. The first %@ is the new version, the second the version in use (e.g. '10.0.3 (build 6610)') */
+"Tunnelblick %@ is now available – you have %@.\n\nThis copy of Tunnelblick is a custom build. Installing the official update would replace it and remove its changes, so Tunnelblick will not install it.\n\nTo update, run ./update-core.sh --install in the folder you build Tunnelblick from." = "Tunnelblick %@ is now available – you have %@.\n\nThis copy of Tunnelblick is a custom build. Installing the official update would replace it and remove its changes, so Tunnelblick will not install it.\n\nTo update, run ./update-core.sh --install in the folder you build Tunnelblick from.";
