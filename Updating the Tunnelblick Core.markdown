@@ -14,11 +14,10 @@ it cannot (merge conflicts, build failures), verify the result, and hand the ins
 
 | What | Value |
 |---|---|
-| Build folder (use this one) | `~/Dev/Tunnelblick` |
-| Other copy | `~/Documents/Code Search/Tunnelblick`: cannot build (path has spaces; the third-party build fails). Never run the script there. |
+| Repository | `~/Dev/Tunnelblick` (the only copy). It must stay in a path without spaces: the third-party build fails otherwise. |
 | Fork branches | `swiftui-ui-<version>`, one per upstream release (e.g. `swiftui-ui-10.0.3`). The newest one is the current fork. |
 | Fork commits | A few commits on top of an upstream tag `vX.Y.Z`. See them with `git log --oneline $(git describe --tags --abbrev=0 --match 'v[0-9]*')..HEAD` |
-| Upstream remote | Whichever remote points to `github.com/Tunnelblick/Tunnelblick` (in `~/Dev/Tunnelblick` it is `origin`; in the Code Search copy it is `upstream` and `origin` is the user's fork `ramees-docket/Tunnelblick`). The script finds it itself. |
+| Remotes | `origin` = upstream `github.com/Tunnelblick/Tunnelblick` (the script finds it by URL); `fork` = the user's fork `git@github.com:ramees-docket/Tunnelblick.git`, where the fork branches are pushed. |
 | Default target | Newest **stable** release. Betas only if the user asks (`--beta`). |
 | Installed app | `/Applications/Tunnelblick.app`, owned by root. Replacing it needs the user's Mac password. |
 
@@ -129,10 +128,7 @@ Then ask them to connect their VPN(s) and confirm the SwiftUI windows look as be
 
 ### Step 6: Finish
 
-- Ask before pushing the new branch to the user's fork (`git@github.com:ramees-docket/Tunnelblick.git`).
-- The Code Search copy is not updated automatically. Offer to sync it: in that folder,
-  `git fetch ~/Dev/Tunnelblick swiftui-ui-<version>:swiftui-ui-<version>` then `git switch swiftui-ui-<version>`
-  (only if its working tree is clean; ask otherwise).
+- Ask before pushing the new branch to the user's fork: `git push -u fork swiftui-ui-<version>`.
 - Report: old version → new version, OpenVPN/OpenSSL versions bundled, branch name, whether conflicts were
   resolved (which files and how), what was verified, and what is still pending (install, VPN test, push).
 
